@@ -74,14 +74,29 @@ class VimeoUrlForm(forms.Form):
                 result[key] = parsed
         return result
 
-    def save(self):
+    def save(self, user=None):
+        existing = {
+            link.submission_id: link
+            for link in VimeoLink.objects.filter(
+                submission__in=[talk.submission for talk in self.talks]
+            )
+        }
         for talk in self.talks:
-            parsed = self.cleaned_data.get(f"video_id_{talk.submission.code}")
+            submission = talk.submission
+            parsed = self.cleaned_data.get(f"video_id_{submission.code}")
+            link = existing.get(submission.pk)
             if parsed:
                 video_id, video_hash = parsed
+                if link and (link.video_id, link.video_hash) == (video_id, video_hash):
+                    continue
                 VimeoLink.objects.update_or_create(
-                    submission=talk.submission,
+                    submission=submission,
                     defaults={"video_id": video_id, "video_hash": video_hash},
                 )
+                action = "pretalx_vimeo.link.changed"
+            elif link:
+                link.delete()
+                action = "pretalx_vimeo.link.deleted"
             else:
-                VimeoLink.objects.filter(submission=talk.submission).delete()
+                continue
+            submission.log_action(action, person=user, orga=True)

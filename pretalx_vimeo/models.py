@@ -1,5 +1,6 @@
 from django.db import models
 from django.utils.html import format_html
+from django_scopes import ScopedManager
 
 
 class VimeoLink(models.Model):
@@ -8,6 +9,8 @@ class VimeoLink(models.Model):
     )
     video_id = models.CharField(max_length=20)
     video_hash = models.CharField(max_length=20, blank=True, default="")
+
+    objects = ScopedManager(event="submission__event")
 
     def __str__(self):
         return f"VimeoLink(event={self.submission.event}, submission={self.submission})"

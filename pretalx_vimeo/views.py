@@ -30,7 +30,7 @@ class VimeoSettings(PermissionRequired, FormView):
         if not form.is_valid():
             messages.error(self.request, _("Please fix the errors below."))
             return self.get(self.request, *args, **kwargs)
-        form.save()
+        form.save(user=self.request.user)
         messages.success(self.request, _("The Vimeo URLs were updated."))
         return super().get(self.request, *args, **kwargs)
 
@@ -40,7 +40,7 @@ def check_api_access(request):
     # only need to enforce per-user permissions here.
     if not (
         request.user.has_perm("schedule.list_schedule", request.event)
-        or request.user.has_perm("submission.orga_list_submission")
+        or request.user.has_perm("submission.orga_list_submission", request.event)
     ):
         raise Http404
 

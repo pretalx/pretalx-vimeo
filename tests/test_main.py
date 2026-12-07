@@ -1,12 +1,13 @@
 import pytest
 from django.urls import reverse
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 
 from pretalx.agenda.signals import register_recording_provider
 from pretalx.event.domain.plugins import disable_plugin
 
 from pretalx_vimeo.models import VimeoLink
 from pretalx_vimeo.recording import VimeoProvider
+from pretalx_vimeo.signals import vimeo_settings
 
 SETTINGS_URL_NAME = "plugins:pretalx_vimeo:settings"
 API_LIST_URL_NAME = "plugins:pretalx_vimeo:api_list"
@@ -22,11 +23,49 @@ def test_orga_can_access_settings(orga_client, event):
 
 
 @pytest.mark.django_db
-def test_reviewer_cannot_access_settings(review_client, event):
-    response = review_client.get(
-        reverse(SETTINGS_URL_NAME, kwargs={"event": event.slug})
+@pytest.mark.parametrize(
+    ("user_fixture", "expected"),
+    ((None, 302), ("outsider_user", 404), ("review_user", 404)),
+)
+def test_settings_rejects_unauthorised_users(
+    client, event, submission, schedule, request, user_fixture, expected
+):
+    if user_fixture:
+        client.force_login(request.getfixturevalue(user_fixture))
+    url = reverse(SETTINGS_URL_NAME, kwargs={"event": event.slug})
+    get_response = client.get(url)
+    post_response = client.post(
+        url, {f"video_id_{submission.code}": "https://vimeo.com/123456789"}
     )
+    assert get_response.status_code == expected
+    assert post_response.status_code == expected
+    if expected == 302:
+        assert "/login/" in get_response.url
+    with scopes_disabled():
+        assert not VimeoLink.objects.filter(submission=submission).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("user_fixture", (None, "outsider_user"))
+@pytest.mark.parametrize("url_name", (API_LIST_URL_NAME, API_SINGLE_URL_NAME))
+def test_api_rejects_unauthorised_users(
+    client, event, submission, vimeo_link, request, user_fixture, url_name
+):
+    if user_fixture:
+        client.force_login(request.getfixturevalue(user_fixture))
+    kwargs = {"event": event.slug}
+    if url_name == API_SINGLE_URL_NAME:
+        kwargs["code"] = submission.code
+    response = client.get(reverse(url_name, kwargs=kwargs))
     assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_settings_nav_entry_active_on_settings_page(orga_client, event):
+    response = orga_client.get(reverse(SETTINGS_URL_NAME, kwargs={"event": event.slug}))
+    request = response.wsgi_request
+    [entry] = vimeo_settings(sender=event, request=request)
+    assert entry["active"] is True
 
 
 @pytest.mark.django_db
@@ -56,6 +95,19 @@ def test_orga_can_save_vimeo_url(orga_client, event, submission, schedule):
     with scopes_disabled():
         link = VimeoLink.objects.get(submission=submission)
         assert link.video_id == "123456789"
+        log = submission.logged_actions().get(action_type="pretalx_vimeo.link.changed")
+        assert log.display
+
+    orga_client.post(
+        url, {f"video_id_{submission.code}": "https://vimeo.com/123456789"}
+    )
+    with scopes_disabled():
+        assert (
+            submission.logged_actions()
+            .filter(action_type__startswith="pretalx_vimeo.")
+            .count()
+            == 1
+        )
 
 
 @pytest.mark.parametrize(
@@ -131,6 +183,17 @@ def test_orga_can_clear_vimeo_url(orga_client, event, submission, schedule, vime
     assert response.status_code == 200
     with scopes_disabled():
         assert not VimeoLink.objects.filter(submission=submission).exists()
+        log = submission.logged_actions().get(action_type="pretalx_vimeo.link.deleted")
+        assert log.display
+
+    orga_client.post(url, {f"video_id_{submission.code}": ""})
+    with scopes_disabled():
+        assert (
+            submission.logged_actions()
+            .filter(action_type__startswith="pretalx_vimeo.")
+            .count()
+            == 1
+        )
 
 
 @pytest.mark.django_db
@@ -141,6 +204,18 @@ def test_api_list(orga_client, event, vimeo_link):
     data = response.json()
     assert len(data["results"]) == 1
     assert data["results"][0]["submission"] == vimeo_link.submission.code
+
+
+@pytest.mark.django_db
+def test_api_list_reviewer_without_speaker_names(review_client, event, vimeo_link):
+    with scopes_disabled():
+        event.organiser.teams.filter(is_reviewer=True).update(
+            force_hide_speaker_names=True
+        )
+    url = reverse(API_LIST_URL_NAME, kwargs={"event": event.slug})
+    response = review_client.get(url)
+    assert response.status_code == 200
+    assert len(response.json()["results"]) == 1
 
 
 @pytest.mark.django_db
@@ -181,13 +256,6 @@ def test_api_single_not_found(orga_client, event):
 
 
 @pytest.mark.django_db
-def test_api_anonymous_returns_404(client, event):
-    url = reverse(API_LIST_URL_NAME, kwargs={"event": event.slug})
-    response = client.get(url)
-    assert response.status_code == 404
-
-
-@pytest.mark.django_db
 def test_vimeo_link_properties(vimeo_link):
     assert vimeo_link.player_link == "https://player.vimeo.com/video/123456789"
     assert vimeo_link.vimeo_link == "https://vimeo.com/video/123456789"
@@ -222,7 +290,8 @@ def test_vimeo_link_iframe_escapes_video_id(submission):
 @pytest.mark.django_db
 def test_recording_provider_with_link(event, submission, vimeo_link):
     provider = VimeoProvider(event)
-    recording = provider.get_recording(submission)
+    with scope(event=event):
+        recording = provider.get_recording(submission)
     assert recording is not None
     assert "iframe" in recording
     assert recording["csp_header"] == "https://player.vimeo.com"
@@ -231,7 +300,8 @@ def test_recording_provider_with_link(event, submission, vimeo_link):
 @pytest.mark.django_db
 def test_recording_provider_without_link(event, submission):
     provider = VimeoProvider(event)
-    recording = provider.get_recording(submission)
+    with scope(event=event):
+        recording = provider.get_recording(submission)
     assert recording is None
 
 
