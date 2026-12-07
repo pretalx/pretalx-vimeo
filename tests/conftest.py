@@ -3,6 +3,7 @@ import datetime as dt
 import pytest
 from django.core import management
 from django_scopes import scopes_disabled
+from rest_framework.test import APIClient
 
 from pretalx.event.domain.event import initialise_event
 from pretalx.event.domain.plugins import enable_plugin
@@ -111,8 +112,9 @@ def orga_client(orga_user, client):
 
 
 @pytest.fixture
-def review_client(review_user, client):
-    client.force_login(review_user)
+def api_client(orga_user):
+    client = APIClient()
+    client.force_authenticate(user=orga_user)
     return client
 
 

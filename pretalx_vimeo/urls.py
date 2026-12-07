@@ -1,8 +1,15 @@
 from django.urls import re_path
+from rest_framework import routers
 
 from pretalx.event.models.event import SLUG_REGEX
 
-from .views import VimeoSettings, api_list, api_single
+from .api import LegacyDetailRedirect, VimeoLinkViewSet
+from .views import VimeoSettings
+
+router = routers.SimpleRouter()
+router.register(
+    f"api/events/(?P<event>{SLUG_REGEX})/p/vimeo", VimeoLinkViewSet, basename="vimeo"
+)
 
 urlpatterns = [
     re_path(
@@ -11,11 +18,9 @@ urlpatterns = [
         name="settings",
     ),
     re_path(
-        rf"^api/events/(?P<event>{SLUG_REGEX})/p/vimeo/$", api_list, name="api_list"
-    ),
-    re_path(
         rf"^api/events/(?P<event>{SLUG_REGEX})/submissions/(?P<code>[A-Z0-9]+)/p/vimeo/$",
-        api_single,
-        name="api_single",
+        LegacyDetailRedirect.as_view(),
+        name="api_single_legacy",
     ),
 ]
+urlpatterns += router.urls

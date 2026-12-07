@@ -9,8 +9,11 @@ This is a plugin for `pretalx`_ that provides an integration with Vimeo, allowin
 
 .. image:: https://github.com/pretalx/pretalx-vimeo/blob/main/assets/screenshot.png?raw=true
 
-Additionally, the Plugin supplies an API at ``/api/events/<event>/p/vimeo/`` containing all configured Vimeo URLs, and
-an API at ``/api/events/<event>/submissions/<code>/p/vimeo/``, showing a submission's vimeo link.
+The plugin also provides an API at ``/api/events/<event>/p/vimeo/``. It lists all configured Vimeo links, and
+``/api/events/<event>/p/vimeo/<code>/`` shows the link of one session. Organisers with an API token can create,
+change and delete links, with ``submission`` (the session code) and ``vimeo_link`` (any Vimeo URL the settings page
+accepts). ``POST /api/events/<event>/p/vimeo/import/`` takes a JSON list or a CSV file with these two columns.
+The old URL ``/api/events/<event>/submissions/<code>/p/vimeo/`` redirects to the new one.
 
 Installation
 ------------

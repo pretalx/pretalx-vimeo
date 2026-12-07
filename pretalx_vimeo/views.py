@@ -1,12 +1,10 @@
 from django.contrib import messages
-from django.http import Http404, JsonResponse
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import FormView
 
 from pretalx.common.views.mixins import PermissionRequired
 
 from .forms import VimeoUrlForm
-from .models import VimeoLink
 
 
 class VimeoSettings(PermissionRequired, FormView):
@@ -33,36 +31,3 @@ class VimeoSettings(PermissionRequired, FormView):
         form.save(user=self.request.user)
         messages.success(self.request, _("The Vimeo URLs were updated."))
         return super().get(self.request, *args, **kwargs)
-
-
-def check_api_access(request):
-    # The event middleware already 404s requests for disabled plugins, so we
-    # only need to enforce per-user permissions here.
-    if not (
-        request.user.has_perm("schedule.list_schedule", request.event)
-        or request.user.has_perm("submission.orga_list_submission", request.event)
-    ):
-        raise Http404
-
-
-def api_list(request, event):
-    check_api_access(request)
-    return JsonResponse(
-        {
-            "results": [
-                link.serialize()
-                for link in VimeoLink.objects.filter(
-                    submission__event=request.event
-                ).select_related("submission")
-            ]
-        }
-    )
-
-
-def api_single(request, event, code):
-    check_api_access(request)
-    submission = request.event.submissions.filter(code__iexact=code).first()
-    if not submission:
-        raise Http404
-    link = VimeoLink.objects.filter(submission=submission).first()
-    return JsonResponse(link.serialize() if link else {})
